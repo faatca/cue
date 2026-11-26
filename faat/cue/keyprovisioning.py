@@ -1,10 +1,10 @@
 import asyncio
-import logging
 import getpass
-from posixpath import join as urljoin
+import logging
 import socket
+from posixpath import join as urljoin
 
-import httpx
+import httpx2
 
 from .keydb import KeyDB
 
@@ -19,7 +19,7 @@ async def authenticate(config_path, url, key_name, cue_pattern):
     else:
         requested_name = key_name
 
-    async with httpx.AsyncClient(base_url=url) as session:
+    async with httpx2.AsyncClient(base_url=url) as session:
         r = await session.post("api/auth", json={"name": requested_name, "pattern": cue_pattern})
         r.raise_for_status()
         j = r.json()

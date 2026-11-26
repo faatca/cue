@@ -1,11 +1,11 @@
 import logging
 from pathlib import Path
 
-from .cueclient import CueClient, AsyncCueClient
+from .cueclient import AsyncCueClient, CueClient
 from .errors import ConfigurationError
 from .keydb import KeyDB
 
-__version__ = "0.5.1"
+__version__ = "1.0.0"
 
 log = logging.getLogger(__name__)
 

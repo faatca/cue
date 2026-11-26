@@ -1,11 +1,12 @@
 import argparse
 import asyncio
 import logging
-from pathlib import Path
 import random
 import shlex
-from subprocess import list2cmdline, run
 import sys
+from pathlib import Path
+from subprocess import list2cmdline
+
 from . import connect_async
 from .keyprovisioning import authenticate
 
@@ -83,8 +84,8 @@ def main():
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)-8s %(name)s %(message)s",
     )
-    logging.getLogger("httpx").setLevel(logging.DEBUG if args.verbose else logging.WARNING)
-    logging.getLogger("httpcore").setLevel(logging.DEBUG if args.verbose else logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.DEBUG if args.verbose else logging.WARNING)
+    logging.getLogger("httpcore2").setLevel(logging.DEBUG if args.verbose else logging.WARNING)
 
     try:
         result = asyncio.run(args.func(args))

@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "faat.cue"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 license = {text = "BSD 3-Clause License"}
-dependencies = ["httpx", "websockets"]
+dependencies = ["httpx2[ws]"]
 dynamic = ["version"]
 
 [project.scripts]

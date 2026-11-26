@@ -2,14 +2,10 @@ import asyncio
 import base64
 import json
 import logging
-from posixpath import join as urljoin
-from urllib.parse import urlparse, urlencode
 import time
 
-import httpx
-import websockets.sync.client
-import websockets.client
-from websockets import WebSocketException
+import httpx2
+from httpx2.websockets import HTTPXWSException
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +14,7 @@ class CueClient:
     def __init__(self, url, key):
         self.url = url
         self.key = key
-        self._session = httpx.Client(base_url=url, headers={"AUTHORIZATION": f"Bearer {key}"})
+        self._session = httpx2.Client(base_url=url, headers={"AUTHORIZATION": f"Bearer {key}"})
 
     def __enter__(self):
         return self
@@ -30,22 +26,17 @@ class CueClient:
         self._session.close()
 
     def listen(self, cue_names):
-        socket_url = get_socket_url(self.url, cue_names)
-        headers = {"AUTHORIZATION": f"Bearer {self.key}"}
-
         while True:
-            log.debug(f"Connecting: {socket_url}")
+            log.debug("Connecting")
             try:
-                with websockets.sync.client.connect(
-                    str(socket_url), additional_headers=headers
-                ) as ws:
+                with self._session.websocket("api/listen", params={"name": cue_names}) as ws:
                     log.debug("Waiting for cue")
                     while True:
-                        value = json.loads(ws.recv())
+                        value = json.loads(ws.receive_text())
                         if value["content"]:
                             value["content"] = base64.b64decode(value["content"])
                         yield value
-            except (ConnectionError, TimeoutError, WebSocketException, FileNotFoundError):
+            except httpx2.TransportError, HTTPXWSException:
                 log.info("Connection error. Waiting to reconnect.")
                 time.sleep(3)
 
@@ -60,7 +51,7 @@ class AsyncCueClient:
     def __init__(self, url, key):
         self.url = url
         self.key = key
-        self._session = httpx.AsyncClient(base_url=url, headers={"AUTHORIZATION": f"Bearer {key}"})
+        self._session = httpx2.AsyncClient(base_url=url, headers={"AUTHORIZATION": f"Bearer {key}"})
 
     async def __aenter__(self):
         return self
@@ -72,20 +63,37 @@ class AsyncCueClient:
         await self._session.aclose()
 
     async def listen(self, cue_names):
-        socket_url = get_socket_url(self.url, cue_names)
-        headers = {"AUTHORIZATION": f"Bearer {self.key}"}
+        # The websocket session holds an anyio task group, which must be exited in the task
+        # that entered it. An async generator abandoned with `break` is closed later from a
+        # different task, so the connection lives in its own task and feeds this one cues.
+        cues = asyncio.Queue()
+        receiver = asyncio.create_task(self._receive_cues(cue_names, cues))
+        receiver.add_done_callback(lambda _: cues.shutdown())
+        try:
+            while True:
+                try:
+                    message = await cues.get()
+                except asyncio.QueueShutDown:
+                    receiver.result()  # re-raise whatever stopped the receiver
+                    return
+                value = json.loads(message)
+                if value["content"]:
+                    value["content"] = base64.b64decode(value["content"])
+                yield value
+        finally:
+            receiver.cancel()
+            await asyncio.wait((receiver,))  # let it close the websocket cleanly
 
+    async def _receive_cues(self, cue_names, cues):
         while True:
-            log.debug(f"Connecting: {socket_url}")
+            log.debug("Connecting")
             try:
-                async with websockets.client.connect(str(socket_url), extra_headers=headers) as ws:
+                async with self._session.websocket("api/listen", params={"name": cue_names}) as ws:
                     log.debug("Waiting for cue")
                     while True:
-                        value = json.loads(await ws.recv())
-                        if value["content"]:
-                            value["content"] = base64.b64decode(value["content"])
-                        yield value
-            except (ConnectionError, TimeoutError, WebSocketException, FileNotFoundError):
+                        cues.put_nowait(await ws.receive_text())
+            # except* because the session's task group wraps disconnects in an ExceptionGroup
+            except* httpx2.TransportError, HTTPXWSException:
                 log.info("Connection error. Waiting to reconnect.")
                 await asyncio.sleep(3)
 
@@ -94,17 +102,3 @@ class AsyncCueClient:
             content = content.encode("utf-8")
         r = await self._session.post("api/cues", params={"name": cue_names}, content=content)
         r.raise_for_status()
-
-
-def get_socket_url(url, cue_names):
-    u = urlparse(url)
-    socket_scheme = SOCKET_URL_SCHEMES[u.scheme]
-    return (
-        u._replace(scheme=socket_scheme)
-        ._replace(query=urlencode({"name": cue_names}, doseq=True))
-        ._replace(path=urljoin(u.path, "/api/listen"))
-        .geturl()
-    )
-
-
-SOCKET_URL_SCHEMES = {"https": "wss", "http": "ws"}
